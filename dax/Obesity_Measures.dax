@@ -1,0 +1,115 @@
+// ---------------------------------------------------------------------------
+// Obesity dashboard - every measure, with the reason it exists
+//
+// How to use this file: in Power BI Desktop, right-click the obesity table,
+// choose "New measure", and paste one block at a time (not the whole file).
+// Press Enter after each one, then check it appears in the Data pane.
+//
+// Table name in the model: obesity   (the query is called "obesity")
+// Column names are exactly the ones in data/obesity_clean.csv.
+// ---------------------------------------------------------------------------
+
+
+// ===== 1. The base counts ==================================================
+
+// How many people are in the survey. Everything else is a ratio of this.
+Respondents = COUNTROWS('obesity')
+
+// The average BMI of whoever is currently selected. AVERAGE, not SUM/COUNT,
+// so it answers the same question after you filter to one gender.
+Average BMI = AVERAGE('obesity'[bmi])
+
+// Median BMI, as a guard against outliers. If the average and the median drift
+// far apart in a filtered view, the average is being pulled by a few people.
+Median BMI = MEDIAN('obesity'[bmi])
+
+Average age = AVERAGE('obesity'[age])
+
+// Average exercise level on the survey's 0-3 scale. Useful because it is an
+// ordered scale: the average is meaningful even though the numbers are labels.
+Average exercise level = AVERAGE('obesity'[exercise_level])
+
+
+// ===== 2. The headline rate ================================================
+
+// Count of people whose BMI is 30 or above (the WHO cut-off for obesity).
+// is_obese is already 1/0 in the data, so this is a filtered count, not a
+// recalculation of BMI inside DAX. Cheaper and easier to audit.
+Obese respondents = CALCULATE([Respondents], 'obesity'[is_obese] = 1)
+
+// The single number the dashboard is about. DIVIDE returns BLANK instead of an
+// error when the denominator is zero, which is what you want on an empty slice.
+% Obese = DIVIDE([Obese respondents], [Respondents])
+
+// Same idea for the heavier end, because "obese" covers a wide range.
+Severely obese respondents = CALCULATE([Respondents], 'obesity'[bmi] >= 35)
+% Severely obese = DIVIDE([Severely obese respondents], [Respondents])
+
+
+// ===== 3. Shares of the population =========================================
+
+// Two measures rather than one, because a KPI card wants a percentage and a
+// bar chart wants a count.
+Respondents with family history =
+    CALCULATE([Respondents], 'obesity'[family_history] = "Yes")
+% with family history = DIVIDE([Respondents with family history], [Respondents])
+
+% eating high caloric food =
+    DIVIDE(CALCULATE([Respondents], 'obesity'[high_caloric_food] = "Yes"), [Respondents])
+
+% who smoke = DIVIDE(CALCULATE([Respondents], 'obesity'[smoker] = "Yes"), [Respondents])
+
+
+// ===== 4. Rates inside a group =============================================
+
+// The pattern to learn here: CALCULATE([% Obese], <filter>) re-evaluates the
+// same measure inside a sub-population. Every "rate by X" in the report is
+// this shape, which is why the visuals can just use [% Obese] with the
+// category on the axis instead of needing a measure each.
+% obese, family history yes =
+    CALCULATE([% Obese], 'obesity'[family_history] = "Yes")
+
+% obese, family history no =
+    CALCULATE([% Obese], 'obesity'[family_history] = "No")
+
+// The gap between the two, in percentage points. One number that says how much
+// the family-history split matters, and it survives every slicer on the page.
+Family history gap (pp) = [% obese, family history yes] - [% obese, family history no]
+
+
+// ===== 5. Comparisons against the whole population ==========================
+
+// REMOVEFILTERS is the interesting part: it clears the visual's own filters so
+// the denominator is the whole survey, not the bar you are looking at. This is
+// how you get "this group is 2.4x the overall rate" in one measure.
+% obese overall = CALCULATE([% Obese], REMOVEFILTERS('obesity'))
+
+// How many times the overall rate this group runs at. 1.0 means "the same as
+// everyone", above 1 means "worse than average", below 1 means "better".
+Obese index vs overall = DIVIDE([% Obese], [% obese overall])
+
+// The same comparison in percentage points, which some audiences prefer
+// because it does not exaggerate small baselines.
+Obese rate vs overall (pp) = [% Obese] - [% obese overall]
+
+
+// ===== 6. Shares inside a visual ==========================================
+
+// Share of the currently visible rows. ALLSELECTED respects the slicers but
+// ignores the visual's own grouping, which is what "share of total" means on
+// a bar chart.
+% of visible respondents = DIVIDE([Respondents], CALCULATE([Respondents], ALLSELECTED('obesity')))
+
+
+// ===== 7. Calculated columns (not measures) ===============================
+
+// Create these with "New column", not "New measure". A measure cannot be used
+// as an axis, and the histogram on page 3 needs a bin on the axis.
+
+// 5-point BMI bins. FLOOR gives 25, 30, 35 ... so the column reads as a band
+// start, which sorts correctly and needs no extra order column.
+bmi_bin = FLOOR('obesity'[bmi], 5)
+
+// A label that pairs the bin with its range, for tooltips and titles.
+bmi_band_label =
+    FORMAT(FLOOR('obesity'[bmi], 5), "0") & " to " & FORMAT(FLOOR('obesity'[bmi], 5) + 5, "0")
